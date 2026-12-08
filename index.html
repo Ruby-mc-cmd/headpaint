@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ヘッドペイント</title>
+<meta name="claude:search" content="マインクラフトのプレイヤーヘッドを塗るペイントエディター。Blockbench風の暗い画面で、3Dモデルに直接塗ったり64×16のテクスチャに塗ったりできる。ブラシのサイズ・形・不透明度、塗りつぶし、直線、四角形、左右対称、HSVカラーピッカー、パレットを備え、PNG保存や/giveコマンド作成ができる。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 3Dモデリングツールのような、静かで密度の高い作業画面
+   IDEA: Blockbench のペイントタブ（左に道具、中央に3Dビュー、下にテクスチャ、右にパネル）
+   PICTURE: 中央で回る頭のキューブ。そのまま塗れる
+   COLOUR+TYPE: 炭色のパネル、青 #3e90ff を選択色に1つ / Noto Sans JP 13〜15px
+   LAYOUT: 道具 | 3D＋テクスチャ | パネル。狭い画面では縦に積む */
+:root{color-scheme:dark;--bg:#17191e;--panel:#23262d;--panel2:#2b2f37;--line:#353a45;--ink:#d9dce2;--mute:#8d94a2;--acc:#3e90ff;--vp:#1c1f25;--off:#15171b;--cA:#30343c;--cB:#3a3f48}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:var(--panel2);border:1px solid var(--line);border-radius:6px;min-height:36px;padding:0 10px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,canvas:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+input[type=text],input[type=password],select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:6px;min-height:36px;padding:0 8px;font-size:16px}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;display:block}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.top h1{font-size:15px;margin:0 12px 0 4px;font-weight:700;white-space:nowrap}
+.top .sep{width:1px;height:22px;background:var(--line);margin:0 4px}
+.top .sp{flex:1}
+</style>
+<div class="top">
+  <h1>ヘッドペイント</h1>
+  <button id="impB" title="スキンPNGを読み込む">読み込み</button>
+  <input type="file" id="imp" accept="image/png" hidden>
+  <button id="saveTop" title="PNGとして保存">PNG保存</button>
+  <span class="sep"></span>
+  <button id="undo" title="元に戻す" aria-label="元に戻す"><svg class="i" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+  <button id="redo" title="やり直す" aria-label="やり直す"><svg class="i" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+  <span class="sp"></span>
+  <button id="vGrid" aria-pressed="true" title="グリッド (G)">グリッド</button>
+  <button id="vShade" aria-pressed="true" title="面ごとの陰影">陰影</button>
+  <button id="vReset" title="視点を戻す">視点リセット</button>
+</div>
+
+<style>
+.app{display:grid;grid-template-columns:52px minmax(0,1fr) 300px;grid-template-rows:auto minmax(0,1fr) auto;height:clamp(640px,calc(100dvh - 52px),1000px)}
+.tools{grid-row:1/3;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px;padding:6px}
+.tools button{width:40px;height:40px;padding:0;display:grid;place-items:center}
+.opts{grid-column:2;display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;padding:6px 12px;background:var(--panel);border-bottom:1px solid var(--line);min-height:48px}
+.opts .g{display:flex;align-items:center;gap:6px}
+.opts label{color:var(--mute);font-size:13px;white-space:nowrap}
+.opts .num{min-width:26px;text-align:center;font-variant-numeric:tabular-nums}
+.opts button{min-height:32px}
+.opts input[type=range]{width:110px;accent-color:var(--acc)}
+.center{grid-column:2;display:grid;grid-template-columns:minmax(240px,1fr) minmax(0,1.25fr);min-height:0}
+.vpw{position:relative;background:var(--vp);min-height:0;overflow:hidden}
+#vp{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.vpl{position:absolute;left:10px;bottom:8px;font-size:12px;color:var(--mute);pointer-events:none}
+.texw{border-right:1px solid var(--line);background:var(--panel);padding:10px 12px;overflow-y:auto;display:flex;flex-direction:column;gap:6px}
+.texh{font-size:12px;color:var(--mute);margin-top:6px}.texh:first-child{margin-top:0}
+.tex{display:block;width:100%;touch-action:none;cursor:crosshair;image-rendering:pixelated;border-radius:4px}
+.side{grid-column:3;grid-row:1/3;background:var(--panel);border-left:1px solid var(--line);overflow-y:auto}
+.pn{border-bottom:1px solid var(--line);padding:10px 12px 12px}
+.pn h2{font-size:12px;font-weight:700;margin:0 0 8px;color:var(--mute);letter-spacing:.02em}
+.status{grid-column:1/4;display:flex;gap:16px;flex-wrap:wrap;padding:4px 12px;font-size:12px;color:var(--mute);background:var(--panel);border-top:1px solid var(--line)}
+.status b{color:var(--ink);font-weight:400}
+@media(max-width:1000px){
+  .app{grid-template-columns:52px minmax(0,1fr);grid-template-rows:auto minmax(420px,1fr) auto auto;height:auto}
+  .tools{grid-row:1/3}.side{grid-column:1/3;grid-row:3;border-left:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+  .status{grid-column:1/3}
+}
+@media(max-width:600px){
+  .app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(360px,auto) auto auto}
+  .tools{grid-row:1;flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line)}
+  .tools button{width:44px;height:44px}
+  .opts{grid-column:1;grid-row:2}.center{grid-column:1;grid-row:3;grid-template-columns:minmax(0,1fr);grid-template-rows:300px auto}.texw{border-right:0;border-top:1px solid var(--line);order:2}
+  .side{grid-column:1;grid-row:4}.status{grid-column:1;grid-row:5}
+}
+</style>
+<div class="app">
+  <nav class="tools" aria-label="道具">
+    <button data-t="brush" aria-pressed="true" title="ブラシ (B)" aria-label="ブラシ"><svg class="i" viewBox="0 0 24 24"><path d="M14.5 4.5l5 5-7.5 7.5-5-5z"/><path d="M7 12l-2.5 1.5C3 15 4 20 4 20s5 1 6.5-.5L12 17"/></svg></button>
+    <button data-t="eraser" aria-pressed="false" title="消しゴム (E)" aria-label="消しゴム"><svg class="i" viewBox="0 0 24 24"><path d="M4 16l9-9 7 7-5 5H8z"/><path d="M9 11l7 7"/><path d="M14 20h7"/></svg></button>
+    <button data-t="fill" aria-pressed="false" title="塗りつぶし (F)" aria-label="塗りつぶし"><svg class="i" viewBox="0 0 24 24"><path d="M5 11l6-6 7 7-6 6z"/><path d="M8 8L5.5 5.5"/><path d="M20 15s-1.5 2-1.5 3a1.5 1.5 0 0 0 3 0c0-1-1.5-3-1.5-3z"/></svg></button>
+    <button data-t="pick" aria-pressed="false" title="スポイト (I / Alt)" aria-label="スポイト"><svg class="i" viewBox="0 0 24 24"><path d="M14 4l6 6-3 3-6-6z"/><path d="M12 8l-8 8v4h4l8-8"/></svg></button>
+    <button data-t="line" aria-pressed="false" title="直線 (L)" aria-label="直線"><svg class="i" viewBox="0 0 24 24"><path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.5"/><circle cx="19" cy="5" r="1.5"/></svg></button>
+    <button data-t="rect" aria-pressed="false" title="四角形 (R)" aria-label="四角形"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="6" width="14" height="12" rx="1"/></svg></button>
+  </nav>
+
+  <div class="opts" id="opts" aria-label="道具の設定">
+    <div class="g" data-for="brush eraser line rect"><label>サイズ</label><button id="szDn" aria-label="小さく">−</button><span class="num" id="szV">1</span><button id="szUp" aria-label="大きく">＋</button></div>
+    <div class="g" data-for="brush eraser line rect"><label>形</label><button id="shSq" aria-pressed="true">四角</button><button id="shCi" aria-pressed="false">丸</button></div>
+    <div class="g" data-for="brush eraser fill line rect"><label for="op">不透明度</label><input type="range" id="op" min="5" max="100" step="5" value="100"><span class="num" id="opV">100%</span></div>
+    <div class="g" data-for="fill"><label for="fm">塗り方</label><select id="fm"><option value="connected">つながった同じ色</option><option value="face">面全体</option><option value="color">同じ色すべて</option></select></div>
+    <div class="g" data-for="rect"><button id="rf" aria-pressed="false">中を塗る</button></div>
+    <div class="g" data-for="brush eraser fill line rect"><button id="mir" aria-pressed="false" title="X (左右) 対称に塗る">左右対称</button></div>
+    <div class="g" data-for="brush fill line rect"><button id="lock" aria-pressed="false" title="透明な部分には塗らない">透明部分を保護</button></div>
+    <div class="g" data-for="pick"><label>クリックした所の色を取ります。ほかの道具でも Alt を押しながらクリックで使えます。</label></div>
+  </div>
+
+  <div class="center">
+    <div class="texw">
+      <div class="texh">本体</div>
+      <canvas class="tex" id="tex0" aria-label="本体のテクスチャ"></canvas>
+      <div class="texh">帽子レイヤー</div>
+      <canvas class="tex" id="tex1" aria-label="帽子レイヤーのテクスチャ"></canvas>
+    </div>
+    <div class="vpw">
+      <canvas id="vp" aria-label="3Dビュー。モデルを直接塗れます"></canvas>
+      <div class="vpl">モデル上で塗る ・ 空いた所か右ドラッグで回転 ・ ホイールでズーム</div>
+    </div>
+  </div>
+
+  <style>
+  #sv{width:100%;height:150px;display:block;border-radius:6px;touch-action:none;cursor:crosshair}
+  #hue{width:100%;height:16px;display:block;border-radius:4px;margin-top:8px;touch-action:none;cursor:pointer}
+  .crow{display:flex;gap:8px;align-items:center;margin-top:8px}
+  .chip{width:36px;height:36px;border-radius:6px;border:1px solid var(--line);flex:none}
+  #hex{width:110px;font-family:ui-monospace,Menlo,monospace}
+  .sws{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:3px}
+  .sws button{min-height:0;aspect-ratio:1;padding:0;border-radius:4px;border:1px solid rgba(0,0,0,.25)}
+  .sws button.sel{outline:2px solid var(--acc);outline-offset:1px}
+  #pal{overflow-y:auto;padding:3px;margin:-3px;scrollbar-gutter:stable}
+  .prow{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .prow button{min-height:32px;font-size:13px}
+  .lay{display:flex;align-items:center;gap:6px;padding:4px;border-radius:6px;border:1px solid transparent;cursor:pointer}
+  .lay.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 14%,transparent)}
+  .lay span{flex:1}
+  .lay button{min-height:30px;width:34px;padding:0;display:grid;place-items:center}
+  .ex .r{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .ex input{flex:1;width:100%}
+  .big{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700;width:100%;min-height:42px}
+  #cmd{width:100%;min-height:80px;padding:8px;font:12px/1.45 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;resize:vertical;margin-top:8px}
+  .msg{font-size:12px;color:var(--acc);min-height:1.2em;margin:6px 0 0}
+  .note{font-size:12px;color:var(--mute);margin:6px 0 0}
+  </style>
+  <aside class="side">
+    <section class="pn ex" aria-label="ヘッドにする">
+      <h2>ヘッドにする</h2>
+      <input type="text" id="nm" placeholder="ヘッドの名前" aria-label="ヘッドの名前" style="width:100%">
+      <button id="gen" class="big" style="margin-top:8px">変換（Ctrl+Enter）</button>
+      <p class="msg" id="genMsg"></p>
+      <div id="result" hidden>
+        <textarea id="cmd" readonly aria-label="できたコマンド"></textarea>
+        <div class="r"><button id="copy" style="flex:1">もう一度コピー</button></div>
+        <p class="msg" id="cpMsg"></p>
+      </div>
+    </section>
+    <section class="pn" aria-label="カラー">
+      <h2>カラー</h2>
+      <canvas id="sv" width="256" height="150" aria-label="彩度と明るさ"></canvas>
+      <canvas id="hue" width="256" height="16" aria-label="色相"></canvas>
+      <div class="crow"><div class="chip" id="chip"></div><input type="text" id="hex" value="#ff7a1a" aria-label="カラーコード" spellcheck="false"></div>
+    </section>
+    <section class="pn" aria-label="パレット">
+      <h2>パレット</h2>
+      <div class="sws" id="pal" aria-label="使った色"></div>
+    </section>
+    <section class="pn" aria-label="レイヤー">
+      <h2>レイヤー</h2>
+      <div class="lay on" id="lay0"><button disabled aria-label="本体は常に表示"><svg class="i" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button><span>本体</span></div>
+      <div class="lay" id="lay1"><button id="hatEye" aria-pressed="true" aria-label="帽子レイヤーの表示 (H)"><svg class="i" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button><span>帽子レイヤー</span></div>
+      <div class="prow"><button id="clrL">このレイヤーを消去</button></div>
+    </section>
+  </aside>
+
+  <div class="status" aria-live="polite"><span>道具 <b id="stTool">ブラシ</b></span><span>位置 <b id="stPos">—</b></span><span>レイヤー <b id="stLay">本体</b></span><span id="stMsg"></span></div>
+</div>
+
+<script>
+{
+const W=64,H=16,KEY='headpaint.v1',PKEY='headpaint.history';
+const $=id=>document.getElementById(id);
+let px=new Uint8ClampedArray(W*H*4);
+let tool='brush',prevTool='brush',active=0,hatVis=true,grid=true,shade=true;
+let undoS=[],redoS=[];
+const opt={size:1,shape:'square',opacity:100,mirror:false,lock:false,fill:'connected',rectFill:false};
+let cur={h:24/360,s:.9,v:1};
+const TN={brush:'ブラシ',eraser:'消しゴム',fill:'塗りつぶし',pick:'スポイト',line:'直線',rect:'四角形'};
+
+const FD=[
+ {n:'top',jp:'上',u:8,v:0,P:[-1,1,-1],U:[1,0,0],V:[0,0,1],sh:1},
+ {n:'bottom',jp:'下',u:16,v:0,P:[-1,-1,1],U:[1,0,0],V:[0,0,-1],sh:.55},
+ {n:'right',jp:'右',u:0,v:8,P:[-1,1,-1],U:[0,0,1],V:[0,-1,0],sh:.75},
+ {n:'front',jp:'前（顔）',u:8,v:8,P:[-1,1,1],U:[1,0,0],V:[0,-1,0],sh:.92},
+ {n:'left',jp:'左',u:16,v:8,P:[1,1,1],U:[0,0,-1],V:[0,-1,0],sh:.75},
+ {n:'back',jp:'後',u:24,v:8,P:[1,1,-1],U:[-1,0,0],V:[0,-1,0],sh:.65}];
+const idx=(x,y)=>(y*W+x)*4;
+function faceAt(x,y){if(x<0||x>=W||y<0||y>=H)return null;const L=x>=32?1:0,lx=x-L*32;for(const f of FD)if(lx>=f.u&&lx<f.u+8&&y>=f.v&&y<f.v+8)return{f,L,i:lx-f.u,j:y-f.v};return null}
+function mirrorOf(x,y){const a=faceAt(x,y);if(!a)return null;const tn=a.f.n==='right'?'left':a.f.n==='left'?'right':a.f.n;const tf=FD.find(g=>g.n===tn);return[a.L*32+tf.u+7-a.i,tf.v+a.j]}
+
+// ---------- colour helpers ----------
+function hsv2rgb(h,s,v){const i=Math.floor(h*6),f=h*6-i,p=v*(1-s),q=v*(1-f*s),t=v*(1-(1-f)*s);const m=[[v,t,p],[q,v,p],[p,v,t],[p,q,v],[t,p,v],[v,p,q]][((i%6)+6)%6];return m.map(c=>Math.round(c*255))}
+function rgb2hsv(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;let h=0;if(d){h=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4;h/=6;if(h<0)h+=1}return{h,s:mx?d/mx:0,v:mx}}
+const toHex=a=>'#'+a.slice(0,3).map(v=>v.toString(16).padStart(2,'0')).join('');
+const hexRGB=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const curHex=()=>toHex(hsv2rgb(cur.h,cur.s,cur.v));
+
+// ---------- storage ----------
+function load(){try{const s=localStorage.getItem(KEY);if(s){const a=JSON.parse(s);if(a.length===W*H*4)px=new Uint8ClampedArray(a)}}catch(e){}}
+function store(){try{localStorage.setItem(KEY,JSON.stringify(Array.from(px)))}catch(e){}}
+const probe=document.createElement('i');probe.style.display='none';document.body.appendChild(probe);
+function tok(v){probe.style.color=`var(${v})`;return getComputedStyle(probe).color}
+
+// ---------- painting ----------
+function brushRGBA(){return tool==='eraser'?null:[...hexRGB(curHex()),Math.round(opt.opacity*2.55)]}
+function put(x,y,rgba,stroke){
+  if(!faceAt(x,y))return;const k=x+','+y;if(stroke){if(stroke.has(k))return;stroke.add(k)}
+  const i=idx(x,y);
+  if(!rgba){if(opt.lock)return;px[i+3]=Math.round(px[i+3]*(1-opt.opacity/100));if(!px[i+3])px.fill(0,i,i+3);return}
+  if(opt.lock&&px[i+3]===0)return;
+  const a=rgba[3]/255,da=px[i+3]/255,oa=a+da*(1-a);
+  for(let c=0;c<3;c++)px[i+c]=Math.round((rgba[c]*a+px[i+c]*da*(1-a))/oa);
+  px[i+3]=Math.round(oa*255);
+}
+function plot(x,y,rgba,stroke){put(x,y,rgba,stroke);if(opt.mirror&&faceAt(x,y)){const m=mirrorOf(x,y);put(m[0],m[1],rgba,stroke)}}
+function footprint(x,y){const n=opt.size,o=Math.floor((n-1)/2),r=[];for(let dy=0;dy<n;dy++)for(let dx=0;dx<n;dx++){
+  if(opt.shape==='circle'&&n>2){const a=dx-(n-1)/2,b=dy-(n-1)/2;if(a*a+b*b>(n/2)*(n/2)+.05)continue}r.push([x-o+dx,y-o+dy])}return r}
+function stamp(x,y,rgba,stroke){for(const[a,b]of footprint(x,y))plot(a,b,rgba,stroke)}
+function lineTex(a,b,fn){let x=a[0],y=a[1];const dx=Math.abs(b[0]-x),dy=Math.abs(b[1]-y),sx=x<b[0]?1:-1,sy=y<b[1]?1:-1;let e=dx-dy;for(;;){fn(x,y);if(x===b[0]&&y===b[1])break;const e2=2*e;if(e2>-dy){e-=dy;x+=sx}if(e2<dx){e+=dx;y+=sy}}}
+function fillAt(x,y,rgba,stroke){
+  const a=faceAt(x,y);if(!a)return;const i0=idx(x,y),tg=Array.from(px.subarray(i0,i0+4)),orig=px.slice();
+  const same=(xx,yy)=>{const i=idx(xx,yy);return orig[i]===tg[0]&&orig[i+1]===tg[1]&&orig[i+2]===tg[2]&&orig[i+3]===tg[3]};
+  if(opt.fill==='face'){for(let j=0;j<8;j++)for(let i=0;i<8;i++)put(a.L*32+a.f.u+i,a.f.v+j,rgba,stroke);return}
+  if(opt.fill==='color'){for(let yy=0;yy<H;yy++)for(let xx=a.L*32;xx<a.L*32+32;xx++)if(faceAt(xx,yy)&&same(xx,yy))put(xx,yy,rgba,stroke);return}
+  const seen=new Set(),st=[[a.i,a.j]];
+  while(st.length){const[i,j]=st.pop();if(i<0||i>7||j<0||j>7)continue;const xx=a.L*32+a.f.u+i,yy=a.f.v+j,k=xx+','+yy;if(seen.has(k)||!same(xx,yy))continue;seen.add(k);put(xx,yy,rgba,stroke);st.push([i+1,j],[i-1,j],[i,j+1],[i,j-1])}
+}
+
+// ---------- strokes ----------
+let snap=null,stroke=null,last=null,lastFace=null,shapeStart=null,shapeBase=null,dragging=false;
+function begin(){snap=px.slice();stroke=new Set()}
+function commit(){if(!snap)return;let ch=false;for(let i=0;i<px.length;i++)if(px[i]!==snap[i]){ch=true;break}
+  if(ch){undoS.push(snap);if(undoS.length>80)undoS.shift();redoS=[];store();if(tool!=='eraser')addRecent(curHex())}snap=null;stroke=null}
+function pickAt(t){const i=idx(t[0],t[1]);if(px[i+3]){setColor(toHex(Array.from(px.subarray(i,i+3))));msg('色を取りました')}}
+function drawShape(end){px.set(shapeBase);const s=new Set(),rgba=brushRGBA();
+  if(tool==='line')lineTex(shapeStart,end,(x,y)=>stamp(x,y,rgba,s));
+  else{const x0=Math.min(shapeStart[0],end[0]),x1=Math.max(shapeStart[0],end[0]),y0=Math.min(shapeStart[1],end[1]),y1=Math.max(shapeStart[1],end[1]);
+    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)if(opt.rectFill||x===x0||x===x1||y===y0||y===y1)stamp(x,y,rgba,s)}}
+function down(t,alt){
+  if(alt||tool==='pick'){pickAt(t);if(tool==='pick')setTool(prevTool);return false}
+  begin();const rgba=brushRGBA();
+  if(tool==='fill'){fillAt(t[0],t[1],rgba,stroke);if(opt.mirror){const m=mirrorOf(t[0],t[1]);if(m)fillAt(m[0],m[1],rgba,stroke)}commit();redraw();return false}
+  if(tool==='line'||tool==='rect'){shapeStart=t;shapeBase=px.slice();drawShape(t);redraw();return true}
+  stamp(t[0],t[1],rgba,stroke);last=t;lastFace=faceAt(t[0],t[1]);redraw();return true}
+function move(t,in2d){
+  if(tool==='line'||tool==='rect'){drawShape(t);redraw();return}
+  if(last&&t[0]===last[0]&&t[1]===last[1])return;const rgba=brushRGBA(),f=faceAt(t[0],t[1]);
+  if(last&&(in2d||(f&&lastFace&&f.f===lastFace.f&&f.L===lastFace.L)))lineTex(last,t,(x,y)=>stamp(x,y,rgba,stroke));else stamp(t[0],t[1],rgba,stroke);
+  last=t;lastFace=f;redraw()}
+function up(){if(!dragging)return;dragging=false;last=null;shapeStart=null;shapeBase=null;commit();redraw()}
+function undo(){if(!undoS.length)return;redoS.push(px.slice());px=undoS.pop();store();redraw()}
+function redo(){if(!redoS.length)return;undoS.push(px.slice());px=redoS.pop();store();redraw()}
+
+// ---------- texture view ----------
+const texV=[0,1].map(L=>{const el=$('tex'+L);return{el,L,c:el.getContext('2d')}});let hover=null;
+function fitTex(){for(const v of texV){const w=Math.round(v.el.clientWidth*(devicePixelRatio||1)),cs=Math.max(4,Math.floor(w/32));if(v.el.width!==cs*32){v.el.width=cs*32;v.el.height=cs*16}}drawTex()}
+function drawTex(){
+  const off=tok('--off'),cA=tok('--cA'),cB=tok('--cB');
+  for(const{el,L,c}of texV){const cs=el.width/32;if(!cs)continue;c.clearRect(0,0,el.width,el.height);
+    for(let y=0;y<H;y++)for(let lx=0;lx<32;lx++){const x=L*32+lx,X=lx*cs,Y=y*cs;if(!faceAt(x,y)){c.fillStyle=off;c.fillRect(X,Y,cs,cs);continue}
+      c.fillStyle=((lx+y)&1)?cA:cB;c.fillRect(X,Y,cs,cs);const i=idx(x,y);if(px[i+3]){c.fillStyle=`rgba(${px[i]},${px[i+1]},${px[i+2]},${px[i+3]/255})`;c.fillRect(X,Y,cs,cs)}}
+    if(grid&&cs>=6){c.strokeStyle='rgba(128,136,150,.28)';c.lineWidth=1;c.beginPath();for(let x=0;x<=32;x++){c.moveTo(x*cs+.5,0);c.lineTo(x*cs+.5,el.height)}for(let y=0;y<=H;y++){c.moveTo(0,y*cs+.5);c.lineTo(el.width,y*cs+.5)}c.stroke()}
+    c.lineWidth=1.5;for(const f of FD){c.strokeStyle=L===active?'#3e90ff':'rgba(128,136,150,.7)';c.strokeRect(f.u*cs+.75,f.v*cs+.75,8*cs-1.5,8*cs-1.5)}
+    if(hover){c.strokeStyle='#fff';for(const[a,b]of footprint(hover[0],hover[1]))if(faceAt(a,b)&&(a>=32?1:0)===L)c.strokeRect((a-L*32)*cs+1,b*cs+1,cs-2,cs-2)}}
+}
+for(const{el,L}of texV){
+  const cell=e=>{const r=el.getBoundingClientRect();return[L*32+Math.max(0,Math.min(31,Math.floor((e.clientX-r.left)/r.width*32))),Math.max(0,Math.min(15,Math.floor((e.clientY-r.top)/r.height*16)))]};
+  el.addEventListener('pointerdown',e=>{const t=cell(e);if(!faceAt(t[0],t[1]))return;e.preventDefault();if(active!==L)setActive(L);if(down(t,e.altKey)){dragging=true;el.setPointerCapture(e.pointerId)}});
+  el.addEventListener('pointermove',e=>{const t=cell(e);hover=faceAt(t[0],t[1])?t:null;status(t);if(dragging)move(t,true);else drawTex()});
+  el.addEventListener('pointerleave',()=>{hover=null;drawTex()});
+  el.addEventListener('pointerup',up);el.addEventListener('pointercancel',up);
+}
+
+// ---------- 3D view ----------
+const vp=$('vp'),vc=vp.getContext('2d');let rx=.42,ry=-.62,zoom=1,picks=[],orbit=null,hover3=null;
+function fitVp(){const d=devicePixelRatio||1,w=Math.round(vp.clientWidth*d),h=Math.round(vp.clientHeight*d);if(vp.width!==w||vp.height!==h){vp.width=w;vp.height=h;draw3d()}}
+function rot(p){const cy=Math.cos(ry),sy=Math.sin(ry),cx=Math.cos(rx),sx=Math.sin(rx);const x1=p[0]*cy+p[2]*sy,z1=-p[0]*sy+p[2]*cy,y1=p[1];return[x1,y1*cx-z1*sx,y1*sx+z1*cx]}
+const D=34;
+function proj(p){const r=rot(p),f=Math.min(vp.width,vp.height)*1.85*zoom,s=f/(D-r[2]);return[vp.width/2+r[0]*s,vp.height/2-r[1]*s+vp.height*.03,r[2]]}
+function cross(a,b){return[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
+function faceGrid(f,h){const t=2*h/8,g=[];for(let j=0;j<=8;j++)for(let i=0;i<=8;i++){const p=[0,1,2].map(k=>f.P[k]*h+f.U[k]*i*t+f.V[k]*j*t);g.push(proj(p))}return g}
+function visible(f,h){const n=rot(cross(f.V,f.U)),c=rot(f.P.map((v,k)=>v*h+f.U[k]*h+f.V[k]*h));return n[0]*(0-c[0])+n[1]*(0-c[1])+n[2]*(D-c[2])>0}
+function quad(g,i,j){return[g[j*9+i],g[j*9+i+1],g[(j+1)*9+i+1],g[(j+1)*9+i]]}
+function poly(q){vc.beginPath();vc.moveTo(q[0][0],q[0][1]);for(let k=1;k<4;k++)vc.lineTo(q[k][0],q[k][1]);vc.closePath()}
+function draw3d(){
+  const w=vp.width,h=vp.height;vc.clearRect(0,0,w,h);
+  vc.strokeStyle='rgba(128,136,150,.22)';vc.lineWidth=1;
+  for(let k=-16;k<=16;k+=2){for(const[a,b]of[[[k,-4.7,-16],[k,-4.7,16]],[[-16,-4.7,k],[16,-4.7,k]]]){const A=proj(a),B=proj(b);if(D-rot(a)[2]<2||D-rot(b)[2]<2)continue;vc.beginPath();vc.moveTo(A[0],A[1]);vc.lineTo(B[0],B[1]);vc.stroke()}}
+  picks=[];const cA=tok('--cA'),cB=tok('--cB');
+  for(const L of hatVis?[0,1]:[0]){const hh=L?4.5:4;
+    for(const f of FD){if(!visible(f,hh))continue;const g=faceGrid(f,hh);picks.push({L,f,g});const sh=shade?f.sh:1;
+      for(let j=0;j<8;j++)for(let i=0;i<8;i++){const x=L*32+f.u+i,y=f.v+j,q=quad(g,i,j),p=idx(x,y);
+        if(px[p+3]){const c=`rgba(${Math.round(px[p]*sh)},${Math.round(px[p+1]*sh)},${Math.round(px[p+2]*sh)},${px[p+3]/255})`;vc.fillStyle=c;poly(q);vc.fill();if(px[p+3]===255){vc.strokeStyle=c;vc.lineWidth=.7;vc.stroke()}}
+        else if(!L){vc.fillStyle=((i+j)&1)?cA:cB;poly(q);vc.fill();vc.strokeStyle=vc.fillStyle;vc.lineWidth=.7;vc.stroke()}}
+      if(grid&&L===active){vc.strokeStyle='rgba(255,255,255,.16)';vc.lineWidth=1;vc.beginPath();for(let k=1;k<8;k++){let a=g[k],b=g[72+k];vc.moveTo(a[0],a[1]);vc.lineTo(b[0],b[1]);a=g[k*9];b=g[k*9+8];vc.moveTo(a[0],a[1]);vc.lineTo(b[0],b[1])}vc.stroke()}
+      vc.strokeStyle=L===active?'rgba(62,144,255,.9)':'rgba(140,148,162,.45)';vc.lineWidth=L===active?1.5:1;poly([g[0],g[8],g[80],g[72]]);vc.stroke()}}
+  if(hover3){vc.strokeStyle='#fff';vc.lineWidth=1.5;for(const[a,b]of footprint(hover3[0],hover3[1])){const fa=faceAt(a,b);if(!fa)continue;const pk=picks.find(p=>p.L===fa.L&&p.f===fa.f);if(pk){poly(quad(pk.g,fa.i,fa.j));vc.stroke()}}}
+}
+function inQuad(x,y,q){let s=0;for(let k=0;k<4;k++){const a=q[k],b=q[(k+1)%4],c=(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);if(c){if(s&&Math.sign(c)!==s)return false;s=Math.sign(c)}}return true}
+function hit(e){const r=vp.getBoundingClientRect(),d=vp.width/r.width,x=(e.clientX-r.left)*d,y=(e.clientY-r.top)*d;
+  for(let k=picks.length-1;k>=0;k--){const p=picks[k];if(!inQuad(x,y,[p.g[0],p.g[8],p.g[80],p.g[72]]))continue;
+    for(let j=0;j<8;j++)for(let i=0;i<8;i++)if(inQuad(x,y,quad(p.g,i,j))){const tx=p.L*32+p.f.u+i,ty=p.f.v+j;if(p.L===1&&active!==1&&!px[idx(tx,ty)+3])break;return[tx,ty]}}
+  return null}
+vp.addEventListener('contextmenu',e=>e.preventDefault());
+vp.addEventListener('pointerdown',e=>{vp.setPointerCapture(e.pointerId);const t=e.button===0?hit(e):null;
+  if(!t){orbit={x:e.clientX,y:e.clientY,rx,ry};vp.style.cursor='grabbing';return}
+  e.preventDefault();if(down(t,e.altKey))dragging=true});
+vp.addEventListener('pointermove',e=>{
+  if(orbit){ry=orbit.ry+(e.clientX-orbit.x)*.01;rx=Math.max(-1.45,Math.min(1.45,orbit.rx+(e.clientY-orbit.y)*.01));draw3d();return}
+  const t=hit(e);hover3=t;status(t);if(dragging&&t)move(t,false);else draw3d()});
+const vpUp=()=>{if(orbit){orbit=null;vp.style.cursor='crosshair'}up()};
+vp.addEventListener('pointerup',vpUp);vp.addEventListener('pointercancel',vpUp);vp.addEventListener('pointerleave',()=>{hover3=null;draw3d()});
+vp.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.5,Math.min(3,zoom*Math.exp(-e.deltaY*.0012)));draw3d()},{passive:false});
+
+function redraw(){drawTex();draw3d()}
+function onFrame(fn){let q=false;return()=>{if(q)return;q=true;requestAnimationFrame(()=>{q=false;fn()})}}
+const roT=new ResizeObserver(onFrame(fitTex));texV.forEach(v=>roT.observe(v.el));const roV=new ResizeObserver(onFrame(fitVp));roV.observe(vp);
+
+// ---------- status ----------
+let msgT=0;function msg(s){$('stMsg').textContent=s;clearTimeout(msgT);msgT=setTimeout(()=>$('stMsg').textContent='',2000)}
+function status(t){const a=t&&faceAt(t[0],t[1]);$('stPos').textContent=a?`${t[0]}, ${t[1]}`:'—'}
+
+// ---------- tools & options ----------
+function setTool(t){if(t!=='pick')prevTool=t;else if(tool!=='pick')prevTool=tool;tool=t;
+  document.querySelectorAll('[data-t]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));
+  document.querySelectorAll('#opts [data-for]').forEach(g=>g.hidden=!g.dataset.for.split(' ').includes(t));$('stTool').textContent=TN[t]}
+document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>setTool(b.dataset.t));
+function setSize(n){opt.size=Math.max(1,Math.min(8,n));$('szV').textContent=opt.size;drawTex()}
+$('szDn').onclick=()=>setSize(opt.size-1);$('szUp').onclick=()=>setSize(opt.size+1);
+const tog=(id,fn)=>$(id).onclick=()=>{const v=$(id).getAttribute('aria-pressed')!=='true';$(id).setAttribute('aria-pressed',v);fn(v)};
+$('shSq').onclick=()=>{opt.shape='square';$('shSq').setAttribute('aria-pressed',true);$('shCi').setAttribute('aria-pressed',false)};
+$('shCi').onclick=()=>{opt.shape='circle';$('shCi').setAttribute('aria-pressed',true);$('shSq').setAttribute('aria-pressed',false)};
+$('op').oninput=()=>{opt.opacity=+$('op').value;$('opV').textContent=opt.opacity+'%'};
+$('fm').onchange=()=>opt.fill=$('fm').value;
+tog('rf',v=>opt.rectFill=v);tog('mir',v=>opt.mirror=v);tog('lock',v=>opt.lock=v);
+tog('vGrid',v=>{grid=v;redraw()});tog('vShade',v=>{shade=v;draw3d()});
+$('vReset').onclick=()=>{rx=.42;ry=-.62;zoom=1;draw3d()};
+$('undo').onclick=undo;$('redo').onclick=redo;
+
+// ---------- layers ----------
+function setActive(L){active=L;$('lay0').classList.toggle('on',L===0);$('lay1').classList.toggle('on',L===1);$('stLay').textContent=L?'帽子レイヤー':'本体';redraw()}
+$('lay0').onclick=()=>setActive(0);$('lay1').onclick=e=>{if(!e.target.closest('#hatEye'))setActive(1)};
+function setHat(v){hatVis=v;$('hatEye').setAttribute('aria-pressed',v);$('hatEye').style.opacity=v?1:.45;draw3d()}
+$('hatEye').onclick=()=>setHat(!hatVis);
+$('clrL').onclick=()=>{begin();for(let y=0;y<H;y++)for(let x=active*32;x<active*32+32;x++)px.fill(0,idx(x,y),idx(x,y)+4);commit();redraw();msg('レイヤーを消去しました')};
+
+// ---------- colour picker ----------
+const sv=$('sv'),svc=sv.getContext('2d'),hue=$('hue'),hc=hue.getContext('2d');
+function drawPicker(){const w=sv.width,h=sv.height;svc.fillStyle=toHex(hsv2rgb(cur.h,1,1));svc.fillRect(0,0,w,h);
+  let g=svc.createLinearGradient(0,0,w,0);g.addColorStop(0,'#fff');g.addColorStop(1,'rgba(255,255,255,0)');svc.fillStyle=g;svc.fillRect(0,0,w,h);
+  g=svc.createLinearGradient(0,0,0,h);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(1,'#000');svc.fillStyle=g;svc.fillRect(0,0,w,h);
+  const mx=cur.s*w,my=(1-cur.v)*h;svc.lineWidth=2;svc.strokeStyle='#000';svc.beginPath();svc.arc(mx,my,6,0,7);svc.stroke();svc.strokeStyle='#fff';svc.beginPath();svc.arc(mx,my,4.5,0,7);svc.stroke();
+  const hg=hc.createLinearGradient(0,0,hue.width,0);for(let k=0;k<=6;k++)hg.addColorStop(k/6,toHex(hsv2rgb(k/6%1,1,1)));hc.fillStyle=hg;hc.fillRect(0,0,hue.width,hue.height);
+  const hx=cur.h*hue.width;hc.fillStyle='#fff';hc.strokeStyle='#000';hc.lineWidth=1;hc.fillRect(hx-2,0,4,hue.height);hc.strokeRect(hx-2.5,.5,5,hue.height-1);
+  const hx2=curHex();$('chip').style.background=hx2;if(document.activeElement!==$('hex'))$('hex').value=hx2}
+function setColor(h){const m=/^#?([0-9a-f]{6})$/i.exec(h.trim());if(!m)return;const c=hexRGB('#'+m[1]);const v=rgb2hsv(...c);if(v.s===0)v.h=cur.h;cur=v;drawPicker()}
+function drag(el,fn){el.addEventListener('pointerdown',e=>{el.setPointerCapture(e.pointerId);fn(e);const mv=ev=>fn(ev),u=()=>{el.removeEventListener('pointermove',mv);el.removeEventListener('pointerup',u)};el.addEventListener('pointermove',mv);el.addEventListener('pointerup',u)})}
+const cl=v=>Math.max(0,Math.min(1,v));
+drag(sv,e=>{const r=sv.getBoundingClientRect();cur.s=cl((e.clientX-r.left)/r.width);cur.v=1-cl((e.clientY-r.top)/r.height);drawPicker()});
+drag(hue,e=>{const r=hue.getBoundingClientRect();cur.h=Math.min(.9999,cl((e.clientX-r.left)/r.width));drawPicker()});
+$('hex').addEventListener('change',()=>setColor($('hex').value));
+let hist=[];
+try{const a=JSON.parse(localStorage.getItem(PKEY)||'[]');if(Array.isArray(a))hist=a.filter(c=>/^#[0-9a-f]{6}$/i.test(c)).slice(0,64)}catch(e){}
+function drawPal(){const c=curHex();$('pal').innerHTML=hist.map(h=>`<button style="background:${h}" data-c="${h}" title="${h}" aria-label="${h}" class="${h===c?'sel':''}"></button>`).join('');palH()}
+function palH(){const p=$('pal'),b=p.firstElementChild;if(!b){if(p.style.maxHeight)p.style.maxHeight='';return}const g=parseFloat(getComputedStyle(p).rowGap)||0;const mh=(b.offsetHeight*4+g*3+6)+'px';if(p.style.maxHeight!==mh)p.style.maxHeight=mh}
+new ResizeObserver(onFrame(palH)).observe($('pal').parentElement);
+function addRecent(h){hist=[h,...hist.filter(c=>c!==h)].slice(0,64);try{localStorage.setItem(PKEY,JSON.stringify(hist))}catch(e){}drawPal()}
+$('pal').onclick=e=>{const c=e.target.dataset.c;if(c){setColor(c);drawPal()}};
+
+// ---------- import / export ----------
+$('impB').onclick=()=>$('imp').click();
+$('imp').onchange=e=>{const f=e.target.files[0];if(!f)return;const img=new Image();img.onload=()=>{
+  const c=document.createElement('canvas');c.width=64;c.height=64;const g=c.getContext('2d');g.imageSmoothingEnabled=false;
+  g.drawImage(img,0,0,64,img.height*64/img.width);const d=g.getImageData(0,0,64,16).data;begin();
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)px.set(faceAt(x,y)?d.subarray(idx(x,y),idx(x,y)+4):[0,0,0,0],idx(x,y));
+  commit();redraw();msg('読み込みました');URL.revokeObjectURL(img.src)};img.src=URL.createObjectURL(f);e.target.value=''};
+const oc=document.createElement('canvas');oc.width=64;oc.height=64;
+function renderOut(){const g=oc.getContext('2d');g.clearRect(0,0,64,64);g.putImageData(new ImageData(px.slice(),64,16),0,0)}
+let dl=null;if(window.claude&&typeof claude.use==='function')claude.use('downloads').then(d=>{dl=d}).catch(()=>{});
+function savePng(){renderOut();
+  if(!dl){const a=document.createElement('a');a.href=oc.toDataURL('image/png');a.download='head.png';document.body.appendChild(a);a.click();a.remove();msg('PNGを保存しました');return}
+  oc.toBlob(b=>dl.save({filename:'head.png',data:b}).then(()=>msg('PNGを保存しました')).catch(err=>msg(err&&err.code==='declined'?'保存をキャンセルしました':'保存できませんでした')),'image/png')}
+$('saveTop').onclick=savePng;
+
+let texVal='';
+function mk(){const v=texVal;if(!v){$('cmd').value='';$('result').hidden=true;return}$('result').hidden=false;
+  const n=$('nm').value.trim().replace(/\\/g,'\\\\').replace(/"/g,'\\"');
+  $('cmd').value=`/give @s minecraft:player_head[profile={properties:[{name:"textures",value:"${v}"}]}${n?`,custom_name="${n}"`:''}]`}
+$('nm').addEventListener('input',()=>{mk();try{localStorage.setItem('headpaint.name',$('nm').value)}catch(e){}});
+try{$('nm').value=localStorage.getItem('headpaint.name')||''}catch(e){}
+$('copy').onclick=()=>{const t=$('cmd').value,m=$('cpMsg');if(!t)return;
+  navigator.clipboard.writeText(t).then(()=>{m.textContent=''}).catch(()=>{$('cmd').select();m.textContent='選択された文字を手動でコピーしてください。'})};
+
+let busy=false;
+const API='https://api.mineskin.org/v2/generate';
+const viaServer=/^https?:$/.test(location.protocol)&&/^(localhost|127\.0\.0\.1)$/.test(location.hostname)&&new URLSearchParams(location.search).get('direct')===null;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let nextOk=0;
+function findValue(o){if(!o||typeof o!=='object')return null;const t=o.texture;if(t&&typeof t==='object'){const d=t.data||t;if(d&&typeof d.value==='string')return d.value}
+  for(const k in o){const v=findValue(o[k]);if(v)return v}return null}
+function waitHint(r,body){const ra=r.headers.get('Retry-After');if(ra&&!isNaN(+ra))return +ra;
+  const rl=body&&body.rateLimit;if(rl){const n=rl.next||{};if(typeof n.relative==='number')return n.relative/1000;if(typeof n.absolute==='number')return Math.max(0,(n.absolute>1e12?n.absolute:n.absolute*1000)-Date.now())/1000;
+    const d=rl.delay||{};if(typeof d.seconds==='number')return d.seconds;if(typeof d.millis==='number')return d.millis/1000}
+  const rs=r.headers.get('X-RateLimit-Reset');if(rs&&!isNaN(+rs)){const v=+rs;return Math.max(0,v>1e12?(v-Date.now())/1000:v>1e9?v-Date.now()/1000:v)}return null}
+const backoff=n=>Math.min(60,5*2**n)+Math.random()*1.5;
+function errText(body,r){
+  const parts=[];const add=x=>{if(x==null)return;if(typeof x==='string'){if(x.trim())parts.push(x.trim());return}
+    if(Array.isArray(x)){x.forEach(add);return}if(typeof x==='object'){const head=[x.code,x.message].filter(Boolean).join(': ');const where=x.path?(Array.isArray(x.path)?x.path.join('.'):x.path):(x.param||x.field||'');
+      parts.push((where?where+' – ':'')+(head||''));['details','issues','errors'].forEach(k=>x[k]&&add(x[k]))}};
+  if(body){add(body.errors);if(!parts.length)add(body.error||body.message);['details','issues'].forEach(k=>body[k]&&add(body[k]))}
+  const t=[...new Set(parts.filter(Boolean))].join(' / ');return (t||'不明')+'（HTTP '+r.status+'）'}
+const isValidation=b=>!!(b&&Array.isArray(b.errors)&&b.errors.some(e=>e&&/validation/i.test(String(e.code||e.message||''))));
+async function direct(blob,name,key,say){
+  let waited=0,limits=0,serr=0,gotResponse=false,reason=null,form=0;
+  // 送る項目の候補。MineSkin に断られたら、項目を減らして送り直す
+  const FORMS=[{variant:'classic',visibility:key?'unlisted':'public'},{variant:'classic'},{}];
+  for(;;){
+    const pause=nextOk-Date.now();if(pause>0){say({state:'waiting',reason:reason||'pace',attempt:Math.max(limits,1),until:nextOk});await sleep(pause)}
+    reason=null;say({state:'working'});
+    const fd=new FormData();for(const[k,v]of Object.entries(FORMS[form]))fd.append(k,v);fd.append('file',blob,'head.png');
+    let r=null,body=null;
+    try{r=await fetch(API,{method:'POST',headers:key?{Authorization:'Bearer '+key}:{},body:fd});gotResponse=true;try{body=await r.json()}catch(e){body=null}}catch(e){r=null}
+    if(r&&r.ok){const v=findValue(body);const h=waitHint(r,body);if(h)nextOk=Date.now()+h*1000;if(!v)throw new Error('テクスチャ値が見つかりませんでした');return v}
+    if(!r||r.status>=500){serr++;
+      if(!r&&!gotResponse&&serr>=2)throw new Error('ブラウザから MineSkin に接続できませんでした。ネットワークを確認するか、headpaint_server.py から開いてください。');
+      if(serr>5)throw new Error('MineSkin に接続できませんでした。時間をおいて試してください。');
+      const w=backoff(serr-1);say({state:'waiting',reason:'server',attempt:serr,until:Date.now()+w*1000});await sleep(w*1000);continue}
+    if(r.status===429){limits++;const h=waitHint(r,body);const w=h!=null?h+.5+Math.random():backoff(limits-1);
+      if(waited+w>900)throw new Error('回数の上限が続いているため中止しました。しばらくしてから試してください。');
+      waited+=w;nextOk=Math.max(nextOk,Date.now()+w*1000);reason='limit';continue}
+    if(r.status===401||r.status===403)throw new Error('MineSkin に送信を断られました。時間をおいて試してください。');
+    if(r.status===400&&isValidation(body)&&form<FORMS.length-1){console.warn('MineSkin validation error, retrying with fewer fields',body);form++;continue}
+    console.warn('MineSkin error',r.status,body);throw new Error('MineSkin エラー: '+errText(body,r))}
+}
+async function server(blob,name,key,say){
+  const h={'Content-Type':'image/png'};if(key)h['X-Mineskin-Key']=key;
+  const r=await fetch('/api/generate?name='+encodeURIComponent(name),{method:'POST',headers:h,body:blob});const j=await r.json();if(!r.ok||!j.id)throw new Error(j.error||('HTTP '+r.status));
+  for(;;){await sleep(1000);let s;try{s=await (await fetch('/api/job/'+j.id)).json()}catch(e){continue}
+    if(s.state==='done')return s.value;if(s.state==='error')throw new Error(s.error||'不明なエラー');
+    say({...s,until:s.wait!=null?Date.now()+s.wait*1000:null})}
+}
+async function gen(){
+  if(busy)return;const m=$('genMsg'),btn=$('gen');
+  if(!px.some((v,i)=>i%4===3&&v)){m.textContent='まだ何も塗られていません。';return}
+  $('cpMsg').textContent='';busy=true;btn.disabled=true;m.textContent='送信中…';
+  const t0=Date.now();let st={state:'working'};
+  const show=()=>{const sec=Math.round((Date.now()-t0)/1000),w=st.until?Math.max(0,Math.ceil((st.until-Date.now())/1000)):0;
+    m.textContent=st.state==='queued'?`順番待ち（前に ${st.ahead||0} 件）… ${sec}秒`:st.state==='waiting'?(st.reason==='limit'?`回数の上限に達したので、${w}秒後にもう一度試します（${st.attempt}回目の再試行）`:st.reason==='server'?`MineSkin が一時的に不調なので、${w}秒後に再試行します（${st.attempt}回目）`:`前回の送信から間隔をあけています… あと${w}秒`):`MineSkin で変換中… ${sec}秒`};
+  const tick=setInterval(show,500);
+  try{renderOut();const blob=await new Promise(r=>oc.toBlob(r,'image/png'));const name=$('nm').value.trim().slice(0,20),key='';
+    const value=await (viaServer?server:direct)(blob,name,key,s=>{st=s;show()});clearInterval(tick);
+    texVal=value;mk();
+    try{await navigator.clipboard.writeText($('cmd').value);m.textContent=''}catch(e){m.textContent='自動でコピーできませんでした。「もう一度コピー」を押してください。'}
+  }catch(e){clearInterval(tick);m.textContent='失敗しました: '+e.message}finally{clearInterval(tick);busy=false;btn.disabled=false}}
+$('gen').onclick=gen;
+
+// ---------- keyboard ----------
+let altHeld=false;
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();gen();return}
+  if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;const k=e.key.toLowerCase();
+  if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
+  if((e.ctrlKey||e.metaKey)&&k==='y'){e.preventDefault();redo();return}
+  if(e.ctrlKey||e.metaKey)return;
+  const m={b:'brush',e:'eraser',f:'fill',i:'pick',l:'line',r:'rect'};if(m[k])setTool(m[k]);
+  if(k==='['){setSize(opt.size-1)}if(k===']'){setSize(opt.size+1)}
+  if(k==='x')$('mir').click();if(k==='g')$('vGrid').click();if(k==='h')setHat(!hatVis);
+  if(k==='1')setActive(0);if(k==='2')setActive(1)});
+
+load();setTool('brush');setColor(hist[0]||'#ff7a1a');drawPal();fitTex();fitVp();redraw();
+}
+</script>
+</body>
+</html>
